@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<defs>
+ <linearGradient id="bg" x2=".7" y2="1"><stop stop-color="#234966"/><stop offset="1" stop-color="#091526"/></linearGradient>
+ <linearGradient id="mint" x2=".6" y2="1"><stop stop-color="#baffdd"/><stop offset=".45" stop-color="#38ffcd"/><stop offset="1" stop-color="#00c7eb"/></linearGradient>
+ <linearGradient id="beam"><stop stop-color="#00ffce" stop-opacity="0"/><stop offset="1" stop-color="#00ffce" stop-opacity=".85"/></linearGradient>
+ <path id="pins" d="M44 17v13m20-13v13m20-13v13" stroke="#6fffe2" stroke-width="7" stroke-linecap="round"/>
+</defs>
+<rect x="3" y="3" width="122" height="122" rx="29" fill="url(#bg)" stroke="#49728a" stroke-width="2"/>
+<use href="#pins"/><use href="#pins" transform="rotate(90 64 64)"/><use href="#pins" transform="rotate(180 64 64)"/><use href="#pins" transform="rotate(270 64 64)"/>
+<rect x="27" y="27" width="74" height="74" rx="15" fill="#081e33" stroke="url(#mint)" stroke-width="7"/>
+<circle cx="64" cy="64" r="24" stroke="#2199a6" stroke-width="4" fill="none"/>
+<path d="M64 64 48 46A24 24 0 0 1 81 47Z" fill="url(#beam)"/>
+<path d="M64 64 85 43" stroke="white" stroke-width="6" stroke-linecap="round"/>
+<circle cx="64" cy="64" r="7" fill="white"/><circle cx="78" cy="77" r="5" fill="#65ffb9"/>
+</svg>
