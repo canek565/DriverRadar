@@ -1,0 +1,60 @@
+"""Run with a desktop session. All network and update operations are mocked."""
+import os
+import unittest
+from unittest.mock import patch
+import DriverRadar as d
+
+@unittest.skipUnless(os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY'),'requires GTK display')
+class Startup(unittest.TestCase):
+    def wait_for(self,condition):
+        loop=d.GLib.MainLoop()
+        def poll():
+            if condition():
+                loop.quit()
+                return False
+            return True
+        timer=d.GLib.timeout_add(3000,lambda: loop.quit())
+        d.GLib.timeout_add(15,poll)
+        loop.run()
+        self.assertTrue(condition())
+        d.GLib.source_remove(timer)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app=d.Gtk.Application()
+        cls.app.register(None)
+
+    def launch(self,tag):
+        for name,result in [('scan',([],[],{},{})),('newest',tag),('download_program',b'test'),('replace_program',None)]:
+            mock=patch.object(d,name,return_value=result)
+            setattr(self,name,mock.start())
+            self.addCleanup(mock.stop)
+        radar=d.Radar(self.app)
+        self.addCleanup(radar.win.destroy)
+        self.wait_for(lambda: radar.check_app.get_sensitive() and radar.go.get_sensitive())
+        self.newest.assert_called_once_with()
+        self.download_program.assert_not_called()
+        self.replace_program.assert_not_called()
+        return radar
+
+    def test_current(self):
+        self.assertFalse(self.launch('v'+d.VERSION).offer.get_visible())
+
+    def test_unavailable(self):
+        self.assertFalse(self.launch(None).offer.get_visible())
+
+    def test_later(self):
+        radar=self.launch('v99.0.0')
+        self.assertTrue(radar.offer.get_visible())
+        radar.later.emit('clicked')
+        self.assertFalse(radar.offer.get_visible())
+        self.assertTrue(radar.apply_app.get_visible())
+        self.download_program.assert_not_called()
+
+    def test_accept(self):
+        radar=self.launch('v99.0.0')
+        radar.accept.emit('clicked')
+        self.wait_for(lambda: not radar.upgrading)
+        self.download_program.assert_called_once_with('v99.0.0')
+        self.replace_program.assert_called_once()
+        self.assertIn('Перезапустите',radar.offer_text.get_text())

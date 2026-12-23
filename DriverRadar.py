@@ -17,7 +17,7 @@ def run(*args, timeout=15, **env):
 import json
 from urllib.request import Request,urlopen
 
-VERSION='0.1.0-beta.2'
+VERSION='0.1.0-beta.3'
 PROJECT='https://github.com/canek565/DriverRadar'
 
 def version_key(tag):
@@ -390,6 +390,20 @@ class Radar:
         pop.set_child(options)
         bar.append(settings)
         outer.append(bar)
+        self.offer=box(True,10)
+        self.offer.add_css_class('panel')
+        self.offer_text=label('','green',True)
+        self.offer.append(self.offer_text)
+        self.later=Gtk.Button(label='Позже')
+        self.later.connect('clicked',lambda _: self.offer.set_visible(False))
+        self.offer.append(self.later)
+        self.accept=Gtk.Button(label='Обновить')
+        self.accept.add_css_class('go')
+        self.accept.connect('clicked',lambda _: self.upgrade_app(self.apply_app))
+        self.apply_app.bind_property('sensitive',self.accept,'sensitive',0)
+        self.offer.append(self.accept)
+        self.offer.set_visible(False)
+        outer.append(self.offer)
         self.status=label('','title')
         outer.append(self.status)
         self.scroll=Gtk.ScrolledWindow(vexpand=True)
@@ -421,10 +435,16 @@ class Radar:
         outer.append(footer)
         self.win.present()
         self.start()
+        self.check_version(self.check_app)
+
     def upgrade_app(self,button):
-        if self.installing or not self.next_tag: return
+        if self.installing or self.upgrading or not self.next_tag: return
         tag=self.next_tag
         self.upgrading=True
+        self.offer.set_visible(True)
+        self.offer_text.set_text('Загружаю Driver Radar '+tag+'…')
+        self.later.set_visible(False)
+        self.accept.set_visible(False)
         button.set_sensitive(False)
         self.check_app.set_sensitive(False)
         self.update.set_sensitive(False)
@@ -433,10 +453,17 @@ class Radar:
             self.upgrading=False
             self.update.set_sensitive(bool(self.urls) and self.go.get_sensitive())
             if error:
+                self.offer_text.set_text('Не удалось обновить Driver Radar. Подробности в настройках.')
+                self.later.set_visible(True)
+                self.accept.set_visible(True)
                 self.version_status.set_text('Обновление не установлено. '+error)
                 self.check_app.set_sensitive(True)
                 button.set_sensitive(True)
             else:
+                self.next_tag=None
+                self.offer_text.set_text('Установлена '+tag+'. Перезапустите Driver Radar.')
+                self.later.set_label('Закрыть')
+                self.later.set_visible(True)
                 self.version_status.set_text('Установлена '+tag+'. Закройте и откройте Driver Radar заново.')
                 button.set_visible(False)
             return False
@@ -451,6 +478,9 @@ class Radar:
         threading.Thread(target=worker,daemon=True).start()
 
     def check_version(self,button):
+        self.offer.set_visible(False)
+        self.release.set_uri(PROJECT+'/releases')
+        self.release.set_label('Открыть выпуски GitHub')
         button.set_sensitive(False)
         self.apply_app.set_visible(False)
         self.next_tag=None
@@ -461,6 +491,8 @@ class Radar:
                 self.version_status.set_text('Нет ответа GitHub. Повторите позже.')
             elif version_key(tag)>version_key(VERSION):
                 self.next_tag=tag
+                self.offer_text.set_text('Доступна новая версия Driver Radar '+tag+'. Обновить приложение?')
+                self.offer.set_visible(True)
                 self.version_status.set_text('Доступна '+tag+' из canek565/DriverRadar. Текущая версия сохранится в DriverRadar.py.bak.')
                 self.apply_app.set_label('Установить '+tag)
                 self.apply_app.set_visible(True)
