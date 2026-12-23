@@ -4,6 +4,28 @@ from unittest.mock import Mock,patch
 import DriverRadar as d
 
 class TestRadar(unittest.TestCase):
+    @patch.object(d,'urlopen')
+    def test_upgrade(self,opener):
+        from pathlib import Path
+        import tempfile
+        reply=opener.return_value.__enter__.return_value
+        reply.geturl.return_value='https://raw.githubusercontent.com/canek565/DriverRadar/v99.0.0/DriverRadar.py'
+        reply.read.return_value=b"VERSION='98.0.0'"
+        with self.assertRaises(ValueError):
+            d.download_program('v99.0.0')
+        reply.read.return_value=b"VERSION='99.0.0'"
+        with tempfile.TemporaryDirectory() as tmp:
+            file=Path(tmp)/'DriverRadar.py'
+            file.write_bytes(b'original')
+            d.replace_program(file,d.download_program('v99.0.0'))
+            self.assertEqual(file.read_bytes(),reply.read.return_value)
+            self.assertEqual(file.with_suffix('.py.bak').read_bytes(),b'original')
+
+    def test_versions(self):
+        self.assertGreater(d.version_key('v1.0.0'),d.version_key('v1.0.0-beta.10'))
+        self.assertGreater(d.version_key('v1.0.0-beta.10'),d.version_key('1.0.0-beta.2'))
+        self.assertFalse(d.version_key('../other'))
+
     def test_names(self):
         self.assertEqual(d.normal('nvidia-driver-570:amd64'),'nvidia-utils')
         self.assertEqual(d.normal('intel-microcode:amd64'),'intel-ucode')

@@ -14,7 +14,62 @@ def run(*args, timeout=15, **env):
     return subprocess.run(args, capture_output=True, text=True, errors='replace',
         env=dict(os.environ, LC_ALL='C', **env), timeout=timeout)
 
+import json
+from urllib.request import Request,urlopen
+
+VERSION='0.1.0-beta.2'
+PROJECT='https://github.com/canek565/DriverRadar'
+
+def version_key(tag):
+    m=re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?',tag)
+    if not m: return ()
+    return tuple(map(int,m.groups()[:3]))+(['alpha','beta','rc',None].index(m[4]),int(m[5] or 0))
+
+def newest():
+    req=Request('https://api.github.com/repos/canek565/DriverRadar/releases?per_page=50',
+                headers={'User-Agent':'DriverRadar/'+VERSION})
+    with urlopen(req,timeout=15) as reply:
+        releases=json.load(reply)
+    tags=[r['tag_name'] for r in releases if not r.get('draft') and version_key(r.get('tag_name',''))]
+    if not tags: raise RuntimeError('Нет опубликованных версий')
+    return max(tags,key=version_key)
+
 import shutil
+
+def download_program(tag):
+    import ast
+    if not version_key(tag) or version_key(tag)<=version_key(VERSION):
+        raise ValueError('Нужна более новая версия.')
+    src='https://raw.githubusercontent.com/canek565/DriverRadar/'+tag+'/DriverRadar.py'
+    with urlopen(Request(src,headers={'User-Agent':'DriverRadar/'+VERSION}),timeout=25) as reply:
+        if reply.geturl()!=src:
+            raise ValueError('Неожиданный адрес файла.')
+        data=reply.read(2_000_001)
+    if len(data)>2_000_000:
+        raise ValueError('Размер файла превышает лимит.')
+    tree=ast.parse(data.decode('utf-8'))
+    declared=[item.value.value for item in tree.body if isinstance(item,ast.Assign)
+              and isinstance(item.value,ast.Constant)
+              and any(isinstance(t,ast.Name) and t.id=='VERSION' for t in item.targets)]
+    if declared!=[tag.removeprefix('v')]:
+        raise ValueError('Версия файла не совпала с тегом GitHub.')
+    compile(tree,'DriverRadar.py','exec')
+    return data
+
+def replace_program(path,data):
+    if os.geteuid()==0:
+        raise PermissionError('Запустите Driver Radar без sudo.')
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged=Path(tmp)/'DriverRadar.py'
+        staged.write_bytes(data)
+        staged.chmod(0o755)
+        previous=Path(tmp)/'previous'
+        shutil.copyfile(path,previous)
+        previous.chmod(0o755)
+        os.replace(previous,path.with_suffix('.py.bak'))
+        os.replace(staged,path)
+
+
 
 ARCH = Path('/etc/arch-release').exists() and shutil.which('pacman') is not None
 if Path('/etc/pacman.conf').exists() and shutil.which('pacman') and not shutil.which('dpkg-query'):
@@ -305,11 +360,35 @@ class Radar:
         bar.append(label('Driver Radar','head',True))
         self.spin=Gtk.Spinner()
         bar.append(self.spin)
-        self.go=Gtk.Button(label='Проверить обновления')
+        self.go=Gtk.Button(label='Проверить драйверы')
         self.installing=False
-        self.win.connect('close-request',lambda *_: self.installing)
+        self.upgrading=False
+        self.next_tag=None
+        self.urls={}
+        self.win.connect('close-request',lambda *_: self.installing or self.upgrading)
         self.go.connect('clicked',self.start)
         bar.append(self.go)
+        settings=Gtk.MenuButton(label='Настройки')
+        pop=Gtk.Popover()
+        settings.set_popover(pop)
+        options=box()
+        options.set_size_request(295,-1)
+        options.append(label('Driver Radar  '+VERSION,'title'))
+        self.version_status=label('Версия приложения проверяется отдельно от драйверов.','muted')
+        self.version_status.set_max_width_chars(32)
+        options.append(self.version_status)
+        self.check_app=Gtk.Button(label='Проверить обновления приложения')
+        self.check_app.connect('clicked',self.check_version)
+        options.append(self.check_app)
+        self.apply_app=Gtk.Button(label='Установить обновление')
+        self.apply_app.add_css_class('go')
+        self.apply_app.connect('clicked',self.upgrade_app)
+        self.apply_app.set_visible(False)
+        options.append(self.apply_app)
+        self.release=Gtk.LinkButton.new_with_label(PROJECT+'/releases','Открыть выпуски GitHub')
+        options.append(self.release)
+        pop.set_child(options)
+        bar.append(settings)
         outer.append(bar)
         self.status=label('','title')
         outer.append(self.status)
@@ -342,6 +421,61 @@ class Radar:
         outer.append(footer)
         self.win.present()
         self.start()
+    def upgrade_app(self,button):
+        if self.installing or not self.next_tag: return
+        tag=self.next_tag
+        self.upgrading=True
+        button.set_sensitive(False)
+        self.check_app.set_sensitive(False)
+        self.update.set_sensitive(False)
+        self.version_status.set_text('Загружаю '+tag+' из canek565/DriverRadar…')
+        def done(error):
+            self.upgrading=False
+            self.update.set_sensitive(bool(self.urls) and self.go.get_sensitive())
+            if error:
+                self.version_status.set_text('Обновление не установлено. '+error)
+                self.check_app.set_sensitive(True)
+                button.set_sensitive(True)
+            else:
+                self.version_status.set_text('Установлена '+tag+'. Закройте и откройте Driver Radar заново.')
+                button.set_visible(False)
+            return False
+        def worker():
+            try:
+                data=download_program(tag)
+                replace_program(Path(__file__).resolve(),data)
+            except Exception as e:
+                GLib.idle_add(done,str(e))
+            else:
+                GLib.idle_add(done,None)
+        threading.Thread(target=worker,daemon=True).start()
+
+    def check_version(self,button):
+        button.set_sensitive(False)
+        self.apply_app.set_visible(False)
+        self.next_tag=None
+        self.version_status.set_text('Проверяю GitHub…')
+        def done(tag):
+            button.set_sensitive(True)
+            if not tag:
+                self.version_status.set_text('Нет ответа GitHub. Повторите позже.')
+            elif version_key(tag)>version_key(VERSION):
+                self.next_tag=tag
+                self.version_status.set_text('Доступна '+tag+' из canek565/DriverRadar. Текущая версия сохранится в DriverRadar.py.bak.')
+                self.apply_app.set_label('Установить '+tag)
+                self.apply_app.set_visible(True)
+                self.apply_app.set_sensitive(not self.installing)
+                self.release.set_uri(PROJECT+'/releases/tag/'+tag)
+                self.release.set_label('Описание '+tag+' на GitHub')
+            else:
+                self.version_status.set_text('Установлена актуальная версия.')
+            return False
+        def check():
+            try: tag=newest()
+            except Exception: tag=None
+            GLib.idle_add(done,tag)
+        threading.Thread(target=check,daemon=True).start()
+
     def copy_text(self,b):
         self.win.get_clipboard().set(self.text)
         b.set_label('Скопировано')
@@ -349,6 +483,7 @@ class Radar:
         if self.installing or not self.update.get_sensitive():
             return
         self.installing=True
+        self.apply_app.set_sensitive(False)
         self.go.set_sensitive(False)
         self.update.set_sensitive(False)
         self.copy.set_sensitive(False)
@@ -400,6 +535,7 @@ class Radar:
 
     def finished(self,code):
         self.installing=False
+        self.apply_app.set_sensitive(True)
         self.spin.stop()
         self.result.set_visible(True)
         self.notice.set_text(NOTICE)
@@ -471,7 +607,7 @@ class Radar:
             content.append(panel)
         if ARCH: content.append(label('Частичные обновления в Arch Linux и производных могут вызвать несовместимость. Пакеты с дополнительными зависимостями пропускаются.','muted'))
         available=bool(urls)
-        self.update.set_sensitive(available)
+        self.update.set_sensitive(available and not self.upgrading)
         if available:
             self.preview.set_label(f'Будет установлено пакетов — {len(urls)}')
             self.packages.set_text('\n'.join(f'{p}  →  {v}' for p,v in sorted(changes.items()) if p in urls))
