@@ -17,7 +17,7 @@ def run(*args, timeout=15, **env):
 import json
 from urllib.request import Request,urlopen
 
-VERSION='0.1.0-beta.5'
+VERSION='0.1.0-beta.6'
 PROJECT='https://github.com/canek565/DriverRadar'
 
 def version_key(tag):
@@ -474,6 +474,8 @@ class Radar:
         self.go=Gtk.Button(label='Проверить драйверы')
         self.installing=False
         self.upgrading=False
+        self.scanning=False
+        self.restart_tag=None
         self.next_tag=None
         self.urls={}
         self.win.connect('close-request',lambda *_: self.installing or self.upgrading)
@@ -636,6 +638,30 @@ class Radar:
         self.revealers.append(rev)
         return rev
 
+    def schedule_restart(self):
+        if self.scanning:
+            self.offer_text.set_text('Обновление установлено. Перезапуск после проверки драйверов…')
+            return
+        tag=self.restart_tag
+        self.restart_tag=None
+        self.go.set_sensitive(False)
+        message='Установлена '+tag+'. Перезапускаю Driver Radar…'
+        self.offer_text.set_text(message)
+        self.version_status.set_text(message)
+        def restart():
+            try:
+                os.execv(sys.executable,[sys.executable,str(Path(__file__).resolve())])
+            except OSError as exc:
+                self.upgrading=False
+                self.go.set_sensitive(True)
+                self.update.set_sensitive(bool(self.urls))
+                self.offer_text.set_text('Обновление установлено. Откройте Driver Radar заново вручную.')
+                self.version_status.set_text('Не удалось перезапустить приложение. '+str(exc))
+                self.later.set_label('Закрыть')
+                self.later.set_visible(True)
+            return False
+        GLib.timeout_add(450,restart)
+
     def upgrade_app(self,button):
         if self.installing or self.upgrading or not self.next_tag: return
         tag=self.next_tag
@@ -649,9 +675,9 @@ class Radar:
         self.update.set_sensitive(False)
         self.version_status.set_text('Загружаю '+tag+' из canek565/DriverRadar…')
         def done(error):
-            self.upgrading=False
-            self.update.set_sensitive(bool(self.urls) and self.go.get_sensitive())
-            if error:
+            if error is not None:
+                self.upgrading=False
+                self.update.set_sensitive(bool(self.urls) and self.go.get_sensitive())
                 self.offer_text.set_text('Не удалось обновить Driver Radar. Подробности в настройках.')
                 self.later.set_visible(True)
                 self.accept.set_visible(True)
@@ -660,11 +686,9 @@ class Radar:
                 button.set_sensitive(True)
             else:
                 self.next_tag=None
-                self.offer_text.set_text('Установлена '+tag+'. Перезапустите Driver Radar.')
-                self.later.set_label('Закрыть')
-                self.later.set_visible(True)
-                self.version_status.set_text('Установлена '+tag+'. Закройте и откройте Driver Radar заново.')
                 button.set_visible(False)
+                self.restart_tag=tag
+                self.schedule_restart()
             return False
         def worker():
             try:
@@ -690,9 +714,9 @@ class Radar:
                 self.version_status.set_text('Нет ответа GitHub. Повторите позже.')
             elif version_key(tag)>version_key(VERSION):
                 self.next_tag=tag
-                self.offer_text.set_text('Доступна новая версия Driver Radar '+tag+'. Обновить приложение?')
+                self.offer_text.set_text('Доступна новая версия Driver Radar '+tag+'. Обновить и перезапустить?')
                 self.offer.set_visible(True)
-                self.version_status.set_text('Доступна '+tag+' из canek565/DriverRadar. Текущая версия сохранится в DriverRadar.py.bak.')
+                self.version_status.set_text('Доступна '+tag+' из canek565/DriverRadar. После установки приложение перезапустится. Копия сохранится в DriverRadar.py.bak.')
                 self.apply_app.set_label('Установить '+tag)
                 self.apply_app.set_visible(True)
                 self.apply_app.set_sensitive(not self.installing)
@@ -784,7 +808,8 @@ class Radar:
         return False
 
     def start(self,*args):
-        if self.installing: return
+        if self.installing or self.scanning or self.restart_tag: return
+        self.scanning=True
         if args: self.result.set_visible(False)
         self.update.set_sensitive(False)
         self.preview.set_visible(False)
@@ -807,7 +832,11 @@ class Radar:
         threading.Thread(target=worker,daemon=True).start()
     def show(self,cards,notes,changes,urls):
         self.urls=urls
+        self.scanning=False
         self.spin.stop()
+        if self.restart_tag:
+            self.schedule_restart()
+            return False
         self.go.set_sensitive(True)
         self.copy.set_sensitive(True)
         status,rows=describe(cards,notes,changes)

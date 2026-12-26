@@ -51,10 +51,34 @@ class Startup(unittest.TestCase):
         self.assertTrue(radar.apply_app.get_visible())
         self.download_program.assert_not_called()
 
-    def test_accept(self):
+    @patch.object(d.os,'execv')
+    def test_accept(self,restart):
         radar=self.launch('v99.0.0')
         radar.accept.emit('clicked')
-        self.wait_for(lambda: not radar.upgrading)
+        self.wait_for(lambda: restart.called)
         self.download_program.assert_called_once_with('v99.0.0')
         self.replace_program.assert_called_once()
-        self.assertIn('Перезапустите',radar.offer_text.get_text())
+        restart.assert_called_once_with(d.sys.executable,[d.sys.executable,str(d.Path(d.__file__).resolve())])
+        self.assertIsNone(radar.next_tag)
+
+    @patch.object(d.os,'execv')
+    def test_failed_update(self,restart):
+        radar=self.launch('v99.0.0')
+        self.replace_program.side_effect=OSError('read only')
+        radar.accept.emit('clicked')
+        self.wait_for(lambda: not radar.upgrading)
+        restart.assert_not_called()
+        self.assertTrue(radar.accept.get_visible())
+
+    @patch.object(d.os,'execv',side_effect=OSError('restart failed'))
+    def test_wait_and_recover(self,restart):
+        radar=self.launch('v99.0.0')
+        radar.scanning=True
+        radar.accept.emit('clicked')
+        self.wait_for(lambda: radar.restart_tag is not None)
+        restart.assert_not_called()
+        radar.show([],[],{},{})
+        self.wait_for(lambda: not radar.upgrading)
+        restart.assert_called_once()
+        self.assertTrue(radar.go.get_sensitive())
+        self.assertIn('вручную',radar.offer_text.get_text())
